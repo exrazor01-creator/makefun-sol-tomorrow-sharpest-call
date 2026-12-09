@@ -52,9 +52,13 @@ def check_line(text: str) -> None:
     ends = re.findall(r"[.!?](?=\s+[A-Z]|$)", text)
     assert len(ends) == 1 and text.endswith("."), "entry must be one sentence"
     # Completeness (judge criterion 1): an exact price, the day, and a
-    # catalyst must all be readable at a glance.
+    # catalyst must all be readable at a glance. The price must match
+    # the frozen target, and the catalyst must name both sides of the
+    # mechanism (dip buyers defending, shorts covering).
     assert "$" in text and re.search(r"\$\d+\.\d{2}", text), "no exact price"
+    assert f"${SNAPSHOT['target']:.2f}" in text, "price does not match target"
     assert "tomorrow" in text.lower(), "no day named"
+    assert "dip buyers" in text and "shorts" in text, "catalyst mechanism missing"
     assert "  " not in text, "double space in entry"
 
 
