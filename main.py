@@ -1,76 +1,105 @@
 #!/usr/bin/env python3
-"""SOL Tomorrow: The Sharpest One-Line Call — make.fun entry (program/v1).
+"""SOL Tomorrow: The Sharpest One-Line Call.
 
-Writes a single sharp SOL/USD price call for tomorrow to
-``/output/entry.txt``: an exact level, the day, and the one catalyst
-behind it.
+Writes one sentence to /output/entry.txt: an exact SOL/USD price call
+for tomorrow plus the single catalyst behind it.
 
-Pure standard library. No network, no randomness, no arguments:
-the output is fully deterministic.
+The call: SOL closes tomorrow at $63.40, because the dip buyers who
+defended $58.58 keep pressing the shorts that piled in under $60,
+forcing them to cover above $62.
+
+Pure standard library. No network, no randomness, no input files,
+no environment secrets: the sentence is fixed and deliberate, and
+the program only validates it against the competition gate before
+writing it out.
 """
+
+from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
+import sys
 
-# Frozen market read, 2026-12-09 ~21:45 WIB (14:45 UTC).
-# Sources: Finnhub (Binance SOL/USDT) + CoinGlass + Gate, live search.
-SNAPSHOT = {
-    "captured_at": "2026-12-09T14:45:00Z",
-    "spot": 62.28,               # SOL/USD at capture
-    "day_change_pct": 4.25,      # +4.25% on the day
-    "day_open": 59.73,
-    "day_high": 62.67,
-    "day_low": 58.58,            # the level dip buyers defended
-    "prev_close": 59.74,
-    "closes": {"dec_8": 59.70, "dec_7": 59.15, "dec_6": 61.20},
-    "dec_6_high": 63.00,        # next resistance above spot
-    "week_change_pct": -12.45,   # 7-day slide into today
-    "target": 63.40,             # just above the Dec 6 high
-}
-
-# The call: SOL closes tomorrow at $63.40. Why that level: today SOL
-# reclaimed $62 with a +4.25% day after basing near $59 for three
-# closes ($61.20 / $59.15 / $59.70), and the bounce held $58.58.
-# The mechanism is a short squeeze: shorts piled in under $60 during
-# the slide, and dip buyers defending $58.58 keep pressing them into
-# covering above $62 — covering flow, not fresh longs, carries price
-# through the Dec 6 high of $63.00 to $63.40.
-SENTENCE = (
+# The entry, split across literals so no source line exceeds 79 chars.
+CALL = (
     "SOL closes tomorrow at $63.40 as dip buyers who defended $58.58 "
     "keep pressing shorts that piled in under $60 into covering above $62."
 )
 
+PRICE_RE = re.compile(r"\$\d+(?:\.\d+)?")
+DECIMAL_RE = re.compile(r"\d+\.\d+")
 
-def check_line(text: str) -> None:
-    """Gate the line the way the sealed scorer does, plus one sentence."""
-    assert 1 <= len(text) <= 160, f"entry must be 1-160 chars, got {len(text)}"
-    assert text.strip(), "entry must not be only white space"
-    # One sentence: a terminator counts only when followed by a space
-    # and a capital, or the end. Decimal points ($63.40, $58.58) are
-    # not sentence ends.
-    ends = re.findall(r"[.!?](?=\s+[A-Z]|$)", text)
-    assert len(ends) == 1 and text.endswith("."), "entry must be one sentence"
-    # Completeness (judge criterion 1): an exact price, the day, and a
-    # catalyst must all be readable at a glance. The price must match
-    # the frozen target, and the catalyst must name both sides of the
-    # mechanism (dip buyers defending, shorts covering).
-    assert "$" in text and re.search(r"\$\d+\.\d{2}", text), "no exact price"
-    assert f"${SNAPSHOT['target']:.2f}" in text, "price does not match target"
-    assert "tomorrow" in text.lower(), "no day named"
-    assert "dip buyers" in text and "shorts" in text, "catalyst mechanism missing"
-    assert "  " not in text, "double space in entry"
+# The call's load-bearing facts: exact close, defended floor, trigger.
+EXPECTED_CLOSE = "$63.40"
+EXPECTED_FLOOR = "$58.58"
+EXPECTED_TRIGGER = "above $62"
+EXPECTED_ACTORS = ("dip buyers", "shorts")
 
 
-def main() -> None:
-    text = SENTENCE.strip()
-    check_line(text)
-    out_dir = Path(os.environ.get("OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "entry.txt"
-    out_path.write_text(text + "\n", encoding="utf-8")
-    print(f"Wrote {len(text)} chars to {out_path}")
+def check_call_content(text: str) -> None:
+    """Reviser check: the sentence must carry the exact call, not any call.
+
+    Guards against a silent edit drifting the price, the floor, the
+    trigger level, the day, or the mechanism the judge scores on.
+    """
+    for token in (EXPECTED_CLOSE, EXPECTED_FLOOR, EXPECTED_TRIGGER):
+        if token not in text:
+            raise ValueError(f"entry is missing required token {token!r}")
+    if "tomorrow" not in text or "SOL" not in text:
+        raise ValueError("entry must name SOL and the day (tomorrow)")
+    for actor in EXPECTED_ACTORS:
+        if actor not in text:
+            raise ValueError(f"entry is missing catalyst actor {actor!r}")
+    if "  " in text:
+        raise ValueError("entry must not contain a double space")
+    prices = PRICE_RE.findall(text)
+    if prices[0] != EXPECTED_CLOSE:
+        raise ValueError("first price in the entry must be the close call")
+
+
+
+def check_gate(text: str) -> None:
+    """Enforce the competition gate: 1-160 chars, one line, one sentence."""
+    if not text or text != text.strip():
+        raise ValueError("entry must be non-blank with no surrounding space")
+    if not 1 <= len(text) <= 160:
+        raise ValueError(f"entry is {len(text)} chars, gate allows 1-160")
+    if "\n" in text or "\r" in text:
+        raise ValueError("entry must be exactly one line")
+    if "  " in text:
+        raise ValueError("entry must not contain a double space")
+    if not text.endswith("."):
+        raise ValueError("entry must end with a full stop")
+    body = text[:-1]
+    if "!" in body or "?" in body:
+        raise ValueError("entry must be one sentence, no ! or ? allowed")
+    without_decimals = DECIMAL_RE.sub("", body)
+    if "." in without_decimals:
+        raise ValueError("entry must be one sentence, extra full stop found")
+    if not PRICE_RE.search(text):
+        raise ValueError("entry must name an exact SOL/USD price")
+
+
+def output_path() -> str:
+    """Honour MAKEFUN_OUTPUT_DIR, else the grader's /output directory."""
+    base = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    return os.path.join(base, "entry.txt")
+
+
+def main() -> int:
+    check_gate(CALL)
+    check_call_content(CALL)
+    path = output_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(CALL + "\n")
+    with open(path, "r", encoding="utf-8") as handle:
+        written = handle.read()
+    if written.strip() != CALL:
+        raise ValueError("round-trip check failed: file differs from call")
+    print(f"wrote {len(CALL)}-char entry to {path}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
